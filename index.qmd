@@ -1,0 +1,37 @@
+---
+title: "Preface"
+---
+
+# About this book
+
+Causal inference is concerned with understanding
+what happens when we intervene in the world.
+
+This book develops the statistical foundations
+of causal reasoning, from potential outcomes
+and randomised experiments to modern methods
+for observational data and biomedical research.
+
+The emphasis throughout is on understanding
+the assumptions behind statistical methods,
+implementing them in R, and interpreting
+their implications for scientific decisions.
+
+## Who is this book for?
+
+This book is intended for:
+
+- Students of statistics and biostatistics.
+- Researchers in biomedical sciences.
+- Clinical and translational statisticians.
+- Data scientists interested in causal inference.
+
+## How to use this book
+
+Each chapter combines:
+
+- Statistical theory and mathematical derivations.
+- Worked examples using simulated biomedical data.
+- Reproducible R code.
+- Interpretation and practical considerations.
+

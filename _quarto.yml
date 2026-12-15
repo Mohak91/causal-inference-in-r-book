@@ -1,0 +1,59 @@
+roject:
+  type: book
+  output-dir: _book
+
+book:
+  title: "Causal Inference in R"
+  subtitle: "From Statistical Foundations to Biomedical Applications"
+  author: "Mohak Sharda"
+  date: "2026"
+
+  chapters:
+    - index.qmd
+    - chapter1.qmd
+    - chapter2.qmd
+    - chapter3.qmd
+
+  page-footer:
+    left: "Causal Inference in R"
+    right: "Built with Quarto"
+
+  search: true
+
+  sidebar:
+    style: docked
+    background: light
+    collapse-level: 2
+
+  navbar:
+    background: light
+    search: true
+
+format:
+  html:
+    theme:
+      - cosmo
+      - custom.scss
+
+    toc: true
+    toc-depth: 2
+
+    number-sections: true
+    number-depth: 3
+
+    code-fold: true
+    code-tools: true
+    code-copy: true
+
+    df-print: kable
+
+    html-math-method: mathjax
+
+    smooth-scroll: true
+    link-external-newwindow: true
+
+execute:
+  warning: false
+  message: false
+  freeze: auto
+

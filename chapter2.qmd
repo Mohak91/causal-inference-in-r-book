@@ -1,0 +1,704 @@
+---
+title: "Chapter 2 · Randomised Trials and the Arithmetic of Uncertainty"
+subtitle: "From identification to inference: standard errors, intervals, tests, power and sample size, worked in R"
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    df-print: kable
+execute:
+  warning: false
+  message: false
+---
+
+::: {.callout-note appearance="minimal"}
+**A note on sources.** The statistical machinery in this chapter belongs to the common core of the discipline: de Moivre's result on the precision of a mean, Neyman's confidence intervals, the significance test, and the power calculation as it is practised in clinical trials. The order of topics follows the second chapter of Facure's *Causal Inference in Python* (2023). The text, examples, simulations and code are new. All data generated in the code are simulated and labelled as such; figures quoted from real studies come from the publications listed at the end.
+:::
+
+```{r}
+#| label: setup
+suppressPackageStartupMessages({
+  library(dplyr)
+  library(ggplot2)
+  library(tidyr)
+  library(patchwork)
+})
+
+# Fixed colours by entity: slot 1 = control (letter), slot 2 = phone call, slot 3 = booklet
+pal_arm <- c("Letter (control)" = "#257de0", "Phone call" = "#f47230", "Booklet" = "#00b894")
+
+theme_set(
+  theme_minimal(base_size = 12) +
+    theme(panel.grid.minor = element_blank(),
+          legend.position = "top",
+          plot.caption = element_text(colour = "#666666", hjust = 0))
+)
+```
+
+# From identification to inference
+
+Chapter 1 ended with a promise and a caveat. The promise was that a comparison of group means identifies a causal effect when treated and untreated units are exchangeable. The caveat was that identification is only half of the work. Even a perfectly identified effect has to be estimated from a finite sample, and a finite sample can mislead. This chapter is about that second half. It is also, unavoidably, a review of the statistics on which every later chapter depends. Readers who are fluent in standard errors, confidence intervals, tests and power calculations can skim the second half; I would ask them to read the sections on balance, on the target trial, and on sample size, where the practical traps lie.
+
+Recall the decomposition from Chapter 1:
+
+$$
+E[Y \mid T=1] - E[Y \mid T=0] \;=\; \underbrace{E[Y_1 - Y_0 \mid T=1]}_{ATT} \;+\; \underbrace{E[Y_0 \mid T=1] - E[Y_0 \mid T=0]}_{BIAS}.
+$$
+
+The observed difference is causal when the bias term is zero, which is guaranteed if the potential outcomes are independent of treatment:
+
+$$
+(Y_0, Y_1) \perp\!\!\!\perp T .
+$$
+
+This condition is easy to misread, and the misreading is worth heading off. It does **not** say that treatment and *outcome* are independent. $T \perp\!\!\!\perp Y$ would mean the observed outcome is unrelated to treatment, which is to say the treatment does nothing. If rehabilitation were independent of week-12 walk distance, there would be no effect to estimate. The assumption concerns the *potential* outcomes. $Y_1 \perp\!\!\!\perp T$ says that the outcome a patient *would* have under treatment carries no information about whether they actually received it; $Y_0 \perp\!\!\!\perp T$ says the same of the untreated outcome. The observed $Y$, which switches between $Y_0$ and $Y_1$ according to $T$, still depends on treatment, exactly as it should.
+
+Under independence, both groups are fair samples of the same population of potential outcomes,
+
+$$
+E[Y_0 \mid T=0] = E[Y_0 \mid T=1] = E[Y_0], \qquad E[Y_1 \mid T=0] = E[Y_1 \mid T=1] = E[Y_1],
+$$
+
+and the difference in observed means is the average treatment effect:
+
+$$
+E[Y \mid T=1] - E[Y \mid T=0] = E[Y_1 - Y_0] = ATE .
+$$
+
+Randomisation is how we make independence true rather than merely hoped for. Tying treatment to a random mechanism we control severs every route by which patient characteristics could influence assignment. The mechanism need not be a fair coin. Many drug trials allocate 2:1 in favour of the active arm to improve recruitment or gather more safety data; some allocate unequally for cost reasons. What matters is that the probability of each assignment is known and does not depend on the potential outcomes. In practice, trials rarely use simple coin-tossing at all. Permuted blocks and stratification by site or key prognostic factors keep arms of similar size and composition, but the logic is the same.
+
+# A trial to work with
+
+We stay with the respiratory network from Chapter 1. Pulmonary rehabilitation works, but many referred patients never start it, and the network wants to know what would get more of them through the door. Historically, specialist nurses have telephoned referred patients to encourage attendance, and patients who received a call were more likely to enrol. That comparison is worthless as evidence. The nurses, quite sensibly, rang the patients they thought would respond: those who had engaged well in clinic, who lived nearby, who seemed motivated. In the notation of Chapter 1,
+
+$$
+E[\text{Enrol}_0 \mid \text{Call}=1] > E[\text{Enrol}_0 \mid \text{Call}=0],
+$$
+
+meaning the called patients would have enrolled more often even without the call. The observational difference mixes the effect of the call with the nurses' judgement about whom to call.
+
+So the network runs a trial. Referred patients are randomised to one of three invitation strategies:
+
+-   **Letter**: the standard referral letter (control).
+-   **Booklet**: the letter plus a detailed information booklet about the programme.
+-   **Phone call**: the letter plus a short, structured call from a rehabilitation nurse.
+
+The outcome is binary: did the patient attend the first rehabilitation session within eight weeks? Patient sex and age are recorded at randomisation.
+
+```{r}
+#| label: simulate-trial
+set.seed(404)
+n <- 330
+
+trial <- tibble(
+  patient_id = sprintf("R%03d", 1:n),
+  arm    = sample(c("letter", "booklet", "call"), n, replace = TRUE),  # simple randomisation
+  female = rbinom(n, 1, 0.45),
+  age    = round(rnorm(n, 68, 8))
+) |>
+  mutate(
+    # True enrolment probabilities: 30% letter, 33% booklet, 45% call; younger patients enrol slightly more
+    p_true   = case_when(arm == "letter" ~ 0.30, arm == "booklet" ~ 0.33, arm == "call" ~ 0.45) +
+               0.004 * (68 - age),
+    enrolled = rbinom(n, 1, pmin(pmax(p_true, 0.01), 0.99)),
+    arm_lab  = factor(recode(arm, letter = "Letter (control)", call = "Phone call", booklet = "Booklet"),
+                      levels = names(pal_arm))
+  )
+
+trial |> select(patient_id, arm, female, age, enrolled) |> head()
+```
+
+::: {.callout-tip appearance="simple"}
+## Why simulate?
+
+Every dataset in this book's methodological chapters is simulated, for two reasons. Causal claims are always claims about how the data were generated, and a simulation states the data-generating process without ambiguity. Simulation also lets us reveal counterfactual quantities that real data hide, so that each method can be checked against the truth. The price is realism, and the reader should treat every number from these simulations as illustrative. Here the true enrolment probabilities are 30%, 33% and 45%, so the true effects of the booklet and the call are 3 and 15 percentage points. In a real trial, the analysis would also be fixed in a statistical analysis plan before unblinding; we take that discipline for granted throughout.
+:::
+
+# A first look at the results
+
+Under randomisation, the estimate of each arm's effect is simply the difference between its enrolment rate and the control rate:
+
+```{r}
+#| label: arm-summary
+arm_summary <- trial |>
+  group_by(arm_lab) |>
+  summarise(n = n(), female = mean(female), age = mean(age), enrolment = mean(enrolled))
+arm_summary
+
+rate <- setNames(arm_summary$enrolment, c("letter", "call", "booklet"))
+effects <- c(booklet = rate[["booklet"]] - rate[["letter"]],
+             call    = rate[["call"]]    - rate[["letter"]])
+round(100 * effects, 1)   # percentage points
+```
+
+Enrolment was `r round(100 * rate[["letter"]], 1)`% after a letter alone, `r round(100 * rate[["booklet"]], 1)`% with a booklet, and `r round(100 * rate[["call"]], 1)`% after a phone call. The estimated effects are `r round(100 * effects[["booklet"]], 1)` percentage points for the booklet and `r round(100 * effects[["call"]], 1)` for the call. That is the whole of the causal estimation: one line of code. Randomisation has done the hard intellectual work at the design stage, so that nothing clever is required at the analysis stage. We no longer need to worry that nurses chose whom to call, or that patients who received the booklet were systematically different. By construction, $(Y_0, Y_1) \perp\!\!\!\perp T$.
+
+By construction, *in expectation*. Any single randomisation can produce arms that differ by chance, and with 330 patients spread over three arms, chance has room to operate.
+
+# Did randomisation do its job?
+
+The first thing to inspect in any trial report is the table of baseline characteristics by arm. Look at the summary above. The phone-call arm is noticeably more female than the control arm and a little younger. Neither difference is caused by the intervention; both arose from the luck of the draw. Whether they matter depends on whether sex or age influence enrolment. In our simulation, younger patients are indeed somewhat more likely to enrol, so a younger call arm will flatter the call slightly.
+
+Differences in raw units are hard to compare across variables, so balance is usually summarised by the **standardised mean difference** (SMD), the difference in means scaled by a pooled standard deviation:
+
+$$
+SMD = \frac{\hat\mu_{tr} - \hat\mu_{co}}{\sqrt{(\hat\sigma^2_{tr} + \hat\sigma^2_{co})/2}} .
+$$
+
+(Throughout, a hat denotes an estimate computed from the sample.) With three arms we compare each active arm with control:
+
+```{r}
+#| label: smd
+smd <- function(x, g, ref) {
+  sapply(setdiff(unique(g), ref), function(lvl) {
+    (mean(x[g == lvl]) - mean(x[g == ref])) / sqrt((var(x[g == lvl]) + var(x[g == ref])) / 2)
+  })
+}
+
+balance <- tibble(
+  arm    = c("booklet", "call"),
+  female = smd(trial$female, trial$arm, "letter")[c("booklet", "call")],
+  age    = smd(trial$age,    trial$arm, "letter")[c("booklet", "call")]
+)
+balance |> mutate(across(c(female, age), ~ round(.x, 2)))
+```
+
+There is no universally agreed threshold. A convention widely used in observational research treats absolute SMDs below 0.1 as negligible (Austin, 2009). By that standard the call arm is clearly imbalanced on both sex and age, and the booklet arm modestly so on sex. Two points of practice deserve emphasis.
+
+First, **do not test baseline differences for statistical significance in a randomised trial.** The CONSORT guidance is explicit on this (Moher et al., 2010), and the reasoning is simple. If randomisation was carried out properly, every baseline difference is by definition due to chance, so a test of "is this difference due to chance?" answers a question whose answer is already known. What matters is not whether an imbalance is "significant" but whether it is large enough, on a prognostic variable, to affect the estimate.
+
+Second, the remedy for chance imbalance is planned, not improvised. Pre-specified adjustment for important prognostic covariates, typically through ANCOVA or a regression model fixed in the analysis plan, restores precision and absorbs chance imbalance without opening the door to post hoc model shopping. Stratified randomisation does the same job at the design stage. Chapter 4 returns to regression adjustment in detail. Imbens and Rubin (2015) give a thorough treatment of balance assessment, and they make the point that randomisation's guarantee is a statement about the procedure, not about any one allocation.
+
+The larger lesson is that small samples are noisy, and imbalance is one symptom. Large samples make chance imbalance unlikely; they do not make it impossible. That brings us to the question that occupies the rest of the chapter: how large must an estimated difference be before we stop attributing it to chance?
+
+# The trial you wish you could run
+
+Randomised trials are the most persuasive design we have for causal questions, which is why drug regulators require evidence from adequate and well-controlled studies before approving a new medicine. When the assignment mechanism is under our control and its randomness is guaranteed, very little can go wrong at the identification stage.
+
+The difficulty is that we often cannot randomise. Some trials would be prohibitively expensive or take decades to report. Others would be unethical: we cannot assign people to breathe polluted air in order to study its effect on COPD exacerbations, or withhold an established treatment to measure what happens without it. And some exposures are simply beyond our control. No investigator can randomise countries to different tobacco taxes, or patients to different genotypes. Chapter 3 will also show that even a well-run trial can be undone by selection that occurs after randomisation.
+
+My advice is to treat the randomised trial as a **benchmark** rather than merely a design. Whenever you face an observational question, first write down the trial you would run if you could: who would be eligible, what strategies would be compared, when follow-up would start, what the outcome would be, and how the data would be analysed. Hernán and Robins (2016) formalised this as **target trial emulation**, and it has become standard practice in pharmacoepidemiology. They argue that observational analyses should be judged by how closely they emulate a specific target trial. The exercise often exposes flaws, such as immortal time or misaligned start of follow-up, that no amount of statistical adjustment can repair afterwards. It also clarifies which assumptions the observational analysis must make to stand in for randomisation.
+
+# De Moivre's warning
+
+Causal inference proceeds in two steps. Randomisation settles the first, identification. The second, estimation from finite data, is where sample size bites. Howard Wainer (2007) called it "the most dangerous equation":
+
+$$
+SE = \frac{\sigma}{\sqrt{n}},
+$$
+
+which Abraham de Moivre derived in 1730. The standard error of a mean, its typical deviation from the quantity it estimates, is the population standard deviation divided by the square root of the sample size. The danger lies not in knowing it but in forgetting it. Wainer's best-known example is the campaign of the 1990s to break large American high schools into smaller ones, after small schools were found to be over-represented among the top performers. Small schools were also over-represented among the *worst* performers, which is exactly what the equation predicts: averages computed from few students vary more.
+
+Medicine has its own version, and it is more dangerous because reputations and patient choices hang on it. Hospital league tables rank institutions by outcomes such as 30-day mortality. Below, every one of 300 hospitals has *exactly the same* true mortality of 8%. Only their case volumes differ.
+
+```{r}
+#| label: hospitals
+set.seed(1730)
+hospitals <- tibble(
+  hospital = sprintf("H%03d", 1:300),
+  cases    = round(exp(runif(300, log(20), log(2000))))   # 20 to 2,000 admissions
+) |>
+  mutate(deaths    = rbinom(n(), cases, 0.08),
+         mortality = deaths / cases)
+
+ranked <- hospitals |> arrange(mortality)
+tibble(
+  group               = c("Best 15 hospitals", "Worst 15 hospitals", "All 300 hospitals"),
+  median_case_volume  = c(median(head(ranked, 15)$cases), median(tail(ranked, 15)$cases),
+                          median(hospitals$cases))
+)
+```
+
+Both the "best" and the "worst" hospitals in the table are predominantly small ones, even though none of them is truly better or worse than any other. A funnel plot (Spiegelhalter, 2005) makes the structure explicit by plotting each institution's rate against its volume, with control limits that narrow as volume grows:
+
+```{r}
+#| label: fig-funnel
+#| fig-cap: "Thirty-day mortality against case volume for 300 hospitals that all share the same true mortality of 8%. Dashed lines: 95% and 99.8% control limits. Simulated data."
+#| fig-width: 7
+#| fig-height: 4.5
+p0 <- 0.08
+limits <- tibble(cases = exp(seq(log(20), log(2000), length.out = 200))) |>
+  mutate(se = sqrt(p0 * (1 - p0) / cases),
+         lo95 = p0 - 1.96 * se, hi95 = p0 + 1.96 * se,
+         lo998 = p0 - 3.09 * se, hi998 = p0 + 3.09 * se) |>
+  pivot_longer(c(lo95, hi95, lo998, hi998), names_to = "limit", values_to = "rate") |>
+  mutate(level = if_else(grepl("95", limit), "95%", "99.8%"),
+         side  = if_else(grepl("lo", limit), "lo", "hi"))
+
+ggplot(hospitals, aes(cases, mortality)) +
+  geom_line(data = limits, aes(cases, pmax(rate, 0), group = limit, linetype = level),
+            colour = "#666666", linewidth = 0.5) +
+  geom_hline(yintercept = p0, colour = "#191919", linewidth = 0.4) +
+  geom_point(colour = "#257de0", alpha = 0.7, size = 1.8) +
+  scale_x_log10() +
+  scale_y_continuous(labels = scales::percent) +
+  scale_linetype_manual(values = c("95%" = "dashed", "99.8%" = "dotted"), name = "Control limits") +
+  labs(x = "Admissions (log scale)", y = "30-day mortality", caption = "Simulated data")
+```
+
+The funnel is de Moivre's equation drawn on paper. Small hospitals scatter widely because their rates rest on few patients, not because they differ in quality. A league table that ignores this will reward and punish luck. The same is true of every summary statistic we compute, including treatment effects. Had the rehabilitation trial enrolled thousands of patients per arm instead of a hundred or so, we could be far more confident that the observed differences were not accidents of sampling.
+
+::: {.callout-note appearance="simple"}
+## Random error and systematic error
+
+Two kinds of error should never be confused. **Random error** is the unpredictable scatter of estimates around the truth; it shrinks as $1/\sqrt{n}$, and statistics exists to quantify it. **Systematic error**, or bias, displaces every estimate in the same direction and does not shrink at all as data accumulate. Chapter 1 was about systematic error; this chapter is about random error. A large observational study can have a very small standard error around a badly biased estimate, which is perhaps the most common way for a confident analysis to be wrong.
+:::
+
+# Standard errors
+
+How confident should we be that the phone call's estimated effect of `r round(100 * effects[["call"]], 1)` percentage points is not just noise? The first ingredient is the standard error of each arm's enrolment rate. The sample size is a count. The standard deviation is estimated by
+
+$$
+\hat\sigma = \sqrt{\frac{1}{n-1}\sum_{i=1}^{n} (x_i - \bar{x})^2},
+$$
+
+which is what R's `sd()` computes. Putting the two together:
+
+```{r}
+#| label: se
+se <- function(y) sd(y) / sqrt(length(y))
+
+y_letter  <- trial$enrolled[trial$arm == "letter"]
+y_booklet <- trial$enrolled[trial$arm == "booklet"]
+y_call    <- trial$enrolled[trial$arm == "call"]
+
+c(letter = se(y_letter), booklet = se(y_booklet), call = se(y_call))
+```
+
+Each arm's enrolment rate carries a standard error of roughly four to five percentage points. Base R has no built-in function for the standard error of a mean, which is perhaps no bad thing: writing `sd(y) / sqrt(length(y))` keeps de Moivre's equation in view every time.
+
+# Confidence intervals
+
+## What the standard error measures
+
+The standard error is a statement about a hypothetical repetition. In the frequentist view, the data we observe are a single draw from a process whose parameters are fixed but unknown to us. If we could rerun the trial many times, each run would produce a slightly different enrolment rate, and those rates would scatter around the true value. The standard error estimates the width of that scatter.
+
+We can watch this happen. Suppose the true enrolment probability after a phone call is 45%, and imagine running the call arm 10,000 times with 100 patients each:
+
+```{r}
+#| label: repeated-trials
+set.seed(42)
+n_pat <- 100; p_call <- 0.45
+one_trial <- function() mean(rbinom(n_pat, 1, p_call))
+rates <- replicate(10000, one_trial())
+
+c(mean_of_rates = mean(rates), sd_of_rates = sd(rates),
+  de_moivre_se = sqrt(p_call * (1 - p_call) / n_pat))
+```
+
+The 10,000 enrolment rates centre on 45%, and their standard deviation matches the standard error that de Moivre's equation predicts.
+
+## Why the normal distribution appears
+
+The individual outcomes are zeros and ones: as far from a bell curve as data can be. Yet the *averages* are close to normally distributed. That is the central limit theorem, perhaps the most consequential result in applied statistics: under mild conditions, the mean of many independent observations is approximately normal, whatever the distribution of the observations themselves.
+
+```{r}
+#| label: fig-clt
+#| fig-cap: "Left: the outcomes of individual patients are binary. Right: enrolment rates from 10,000 simulated trials of 100 patients each are approximately normal. Simulated data."
+#| fig-width: 9
+#| fig-height: 3.8
+p_ind <- tibble(outcome = factor(c("Did not enrol", "Enrolled"), levels = c("Did not enrol", "Enrolled")),
+                prob = c(1 - p_call, p_call)) |>
+  ggplot(aes(outcome, prob)) +
+  geom_col(fill = "#f47230", width = 0.5) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(title = "One patient", x = NULL, y = "Probability")
+
+p_mean <- ggplot(tibble(rate = rates), aes(rate)) +
+  geom_histogram(aes(y = after_stat(density)), binwidth = 0.01, fill = "#f47230",
+                 colour = "white", linewidth = 0.2) +
+  stat_function(fun = dnorm, args = list(mean = p_call, sd = sqrt(p_call * (1 - p_call) / n_pat)),
+                colour = "#191919", linewidth = 0.6) +
+  scale_x_continuous(labels = scales::percent) +
+  labs(title = "Mean of 100 patients, 10,000 trials", x = "Enrolment rate", y = "Density")
+
+(p_ind | p_mean) + plot_annotation(caption = "Simulated data. Black curve: normal approximation.")
+```
+
+Because the sampling distribution of the mean is approximately normal, and about 95% of a normal distribution lies within 1.96 standard deviations of its centre, the interval
+
+$$
+\hat\mu \pm 1.96 \times \widehat{SE}
+$$
+
+captures the true mean in about 95% of repeated trials. (Many practitioners round 1.96 to 2.) That is a **95% confidence interval**. For other confidence levels, replace 1.96 with the corresponding quantile of the standard normal distribution, which `qnorm()` provides:
+
+```{r}
+#| label: ci-call
+z95 <- qnorm(0.975); z99 <- qnorm(0.995)
+c(z95 = z95, z99 = z99)
+
+ci <- function(y, level = 0.95) {
+  z <- qnorm(1 - (1 - level) / 2)
+  mean(y) + c(lower = -1, upper = 1) * z * se(y)
+}
+
+rbind(letter = ci(y_letter), booklet = ci(y_booklet), call = ci(y_call))
+rbind(call_95 = ci(y_call, 0.95), call_99 = ci(y_call, 0.99))
+```
+
+A 99% interval is wider than a 95% interval because more confidence requires more room.
+
+## What "95%" refers to
+
+Confidence intervals are easy to compute and surprisingly hard to interpret. In the frequentist framework the true enrolment rate is a fixed constant, so any particular interval either contains it or does not. The 95% describes the *procedure*: if we repeated the trial indefinitely and computed an interval each time, 95% of those intervals would contain the truth. The simulation below draws 50 such intervals.
+
+```{r}
+#| label: fig-coverage
+#| fig-cap: "Fifty 95% confidence intervals from simulated trials of 100 patients each, with true enrolment 45%. Intervals that miss the truth are highlighted. Simulated data."
+#| fig-width: 7
+#| fig-height: 5
+set.seed(7)
+ladder <- tibble(trial = 1:50) |>
+  rowwise() |>
+  mutate(y = list(rbinom(n_pat, 1, p_call)),
+         est = mean(y), lo = ci(y)[1], hi = ci(y)[2]) |>
+  ungroup() |>
+  mutate(covers = factor(if_else(lo <= p_call & hi >= p_call, "Contains truth", "Misses truth"),
+                         levels = c("Contains truth", "Misses truth")))
+
+ggplot(ladder, aes(y = trial, xmin = lo, xmax = hi, colour = covers)) +
+  geom_vline(xintercept = p_call, linetype = "dashed", colour = "#666666") +
+  geom_errorbarh(height = 0, linewidth = 0.7) +
+  geom_point(aes(x = est), size = 1.5) +
+  scale_colour_manual(values = c("Contains truth" = "#9c9c9c", "Misses truth" = "#f47230"), name = NULL) +
+  scale_x_continuous(labels = scales::percent) +
+  labs(x = "Enrolment rate", y = "Simulated trial", caption = "Simulated data. Dashed line: true enrolment rate.")
+
+# Long-run coverage over 10,000 trials
+set.seed(8)
+mean(replicate(10000, { y <- rbinom(n_pat, 1, p_call); i <- ci(y); i[1] <= p_call & i[2] >= p_call }))
+```
+
+Saying that a particular interval "has a 95% chance of containing the truth" is, strictly, a misstatement. I am less troubled by the misstatement than some colleagues are, provided the interval is reported at all. An estimate presented without any measure of its uncertainty is far more dangerous than an interval loosely described. When a statement of the form "there is a 95% probability that the parameter lies in this range" is genuinely what is wanted, the Bayesian credible interval provides it, at the price of a prior.
+
+::: {.callout-tip appearance="simple"}
+## Aside: a credible interval for comparison
+
+With a uniform Beta(1, 1) prior on the call arm's enrolment probability, the posterior after observing $x$ enrolments in $n$ patients is Beta($x + 1$, $n - x + 1$). Its central 95% region is a credible interval with a direct probability interpretation, given the prior.
+:::
+
+```{r}
+#| label: credible
+x_call <- sum(y_call); n_call <- length(y_call)
+rbind(confidence_95 = ci(y_call),
+      credible_95   = qbeta(c(0.025, 0.975), x_call + 1, n_call - x_call + 1))
+```
+
+With a vague prior and a moderate sample, the two intervals almost coincide. They part company when data are sparse, when the prior is informative, or when parameters sit near a boundary. These are exactly the situations Bayesian trial designs are built to handle, and they deserve a chapter of their own.
+
+## Overlapping intervals are not a test
+
+The three arm-level intervals above overlap. It is tempting to conclude that the arms therefore do not differ significantly. That inference is wrong. Two 95% intervals can overlap substantially while the difference between the means is still significant at the 5% level, because the uncertainty of a difference is smaller than the sum of the two widths. Non-overlap does imply a significant difference, so the overlap rule is conservative in one direction and uninformative in the other. To compare two arms, compute an interval for the difference itself, as we do shortly.
+
+::: {.callout-important appearance="simple"}
+## Aside: reading a landmark vaccine trial
+
+Baden and colleagues (2021) reported the phase 3 trial of the mRNA-1273 SARS-CoV-2 vaccine. Volunteers, 30,420 of them, were randomised 1:1 to vaccine or placebo. Symptomatic COVID-19 was confirmed in 185 placebo recipients (56.5 per 1,000 person-years; 95% CI 48.7 to 65.3) and 11 vaccine recipients (3.3 per 1,000 person-years; 95% CI 1.7 to 6.0). Vaccine efficacy was 94.1% (95% CI 89.3 to 96.8%).
+
+Read through the lens of this chapter: randomisation secures exchangeability, so the incidence in each arm estimates $E[Y \mid do(\text{placebo})]$ and $E[Y \mid do(\text{vaccine})]$. Vaccine efficacy is a relative reduction in incidence, **one minus the ratio** of the vaccinated rate to the placebo rate:
+
+$$
+VE = 1 - \frac{\text{incidence}_{\text{vaccine}}}{\text{incidence}_{\text{placebo}}} .
+$$
+
+We can approximately reproduce the headline from the abstract alone. The person-time below is backed out from the published rates and is therefore approximate. The trial's own estimate came from a Cox model, so small discrepancies are expected.
+:::
+
+```{r}
+#| label: vaccine
+cases <- c(vaccine = 11, placebo = 185)
+rate_per_1000 <- c(vaccine = 3.3, placebo = 56.5)
+person_years <- 1000 * cases / rate_per_1000              # approximate, from rounded published rates
+
+rr <- poisson.test(cases, person_years)                   # exact test for the ratio of two Poisson rates
+c(VE = 1 - unname(rr$estimate),
+  VE_lower = 1 - rr$conf.int[2],
+  VE_upper = 1 - rr$conf.int[1])
+```
+
+The exact Poisson calculation gives a vaccine efficacy close to the published 94.1%, with a similar interval. Even a result this emphatic is reported with an interval, and so should yours be.
+
+# Hypothesis tests
+
+## The distribution of a difference
+
+To ask whether the phone call outperforms the letter, we need the sampling distribution of the *difference* between two arms. One fact does most of the work: the difference of two independent normal variables is itself normal, with mean equal to the difference of the means and variance equal to the **sum** of the variances,
+
+$$
+N(\mu_1, \sigma_1^2) - N(\mu_2, \sigma_2^2) = N(\mu_1 - \mu_2,\; \sigma_1^2 + \sigma_2^2).
+$$
+
+Variances add even when the variables are subtracted, which surprises many people the first time they see it. A few lines of simulation settle any doubt:
+
+```{r}
+#| label: diff-normals
+set.seed(123)
+a <- rnorm(1e5, mean = 10, sd = 3)
+b <- rnorm(1e5, mean = 6,  sd = 4)
+c(mean_diff = mean(a - b), sd_diff = sd(a - b), theory_sd = sqrt(3^2 + 4^2))
+```
+
+Applied to estimated means, the standard error of a difference is
+
+$$
+\widehat{SE}_{\Delta} = \sqrt{\widehat{SE}_1^2 + \widehat{SE}_2^2},
+$$
+
+and a 95% confidence interval for the effect of the call is:
+
+```{r}
+#| label: ci-diff
+diff_call <- mean(y_call) - mean(y_letter)
+se_diff   <- sqrt(se(y_call)^2 + se(y_letter)^2)
+c(estimate = diff_call, lower = diff_call - 1.96 * se_diff, upper = diff_call + 1.96 * se_diff)
+```
+
+## The null hypothesis
+
+The interval answers a question in its own right, but it also tests one. The **null hypothesis** of no effect is
+
+$$
+H_0: \; p_{\text{call}} = p_{\text{letter}} .
+$$
+
+The logic of a test is a form of argument by contradiction: if $H_0$ were true, how surprising would data like ours be? Here the 95% interval for the difference lies entirely above zero, so data like ours would be unusual under the null, and we reject it at the 5% level.
+
+::: {.callout-note appearance="simple"}
+## Significance level
+
+The **significance level** $\alpha$ is the probability of rejecting a true null hypothesis, a Type I error. It is chosen *before* the data are examined. Testing at $\alpha = 0.05$ corresponds to checking whether the null value lies outside the $1 - \alpha = 95\%$ confidence interval.
+:::
+
+## Testing against a threshold that matters
+
+"Is the effect different from zero?" is rarely the question a decision-maker actually faces. Nurse time is expensive, and suppose the network's commissioners have said they will fund the phone call only if it raises enrolment by **more than 5 percentage points**. The relevant hypotheses are now one-sided:
+
+$$
+H_0: \; p_{\text{call}} - p_{\text{letter}} \le 0.05 \qquad \text{versus} \qquad H_1: \; p_{\text{call}} - p_{\text{letter}} > 0.05 .
+$$
+
+```{r}
+#| label: threshold-test
+z_threshold <- (diff_call - 0.05) / se_diff
+c(lower_95_one_sided = diff_call - qnorm(0.95) * se_diff,
+  z = z_threshold,
+  p_one_sided = 1 - pnorm(z_threshold))
+```
+
+The answer changes. We can be fairly confident that the call does *something*, but we cannot conclude that it clears the commissioners' bar: the lower one-sided 95% bound falls below 5 percentage points. The same data support "the call works" and fail to support "the call is worth funding." Asking the right question matters more than answering the wrong one precisely.
+
+::: {.callout-important appearance="simple"}
+## Aside: non-inferiority and equivalence
+
+Failing to reject $H_0: \Delta = 0$ is not evidence that $\Delta = 0$. A small, imprecise trial will fail to reject almost anything. Absence of evidence is not evidence of absence. When the goal is to show that a new treatment is *not unacceptably worse* than an established one, for example a cheaper formulation or a less burdensome regimen, the hypotheses must be turned around.
+
+In a **non-inferiority** trial, with a pre-specified margin $M > 0$ and larger outcomes better, the null hypothesis is that the new treatment is worse by at least the margin:
+
+$$
+H_0: \; \mu_{\text{new}} - \mu_{\text{standard}} \le -M \qquad \text{versus} \qquad H_1: \; \mu_{\text{new}} - \mu_{\text{standard}} > -M .
+$$
+
+Non-inferiority is concluded when the lower bound of the confidence interval for the difference (conventionally the two-sided 95% interval) lies above $-M$. An **equivalence** trial asks that the whole interval lie within $(-M, M)$, which is equivalent to two one-sided tests. Choosing the margin is the hardest part, and it is as much a clinical judgement as a statistical one. The FDA's guidance on non-inferiority trials (2016) distinguishes $M_1$, the full effect of the active control over placebo, from $M_2$, the smaller loss that is clinically acceptable, and generally expects the margin to be $M_2$.
+:::
+
+# Test statistics and p-values
+
+## The test statistic
+
+A confidence interval and a test statistic carry the same information in different form. The usual statistic standardises the distance between the estimate and the null value:
+
+$$
+t_{\Delta} = \frac{\hat\mu_{\Delta} - H_0}{\widehat{SE}_{\Delta}} = \frac{(\hat\mu_1 - \hat\mu_2) - H_0}{\sqrt{\hat\sigma_1^2/n_1 + \hat\sigma_2^2/n_2}} .
+$$
+
+If the null is true, the numerator has expectation zero and the denominator scales the statistic to unit variance, so $t_\Delta$ is approximately standard normal. Values beyond ±1.96 occur less than 5% of the time under the null.
+
+```{r}
+#| label: t-stat
+t_stat <- (diff_call - 0) / se_diff
+t_stat
+```
+
+::: {.callout-note appearance="simple"}
+## Normal or t?
+
+Strictly, a statistic built from estimated variances follows a t distribution, with degrees of freedom that depend on the sample sizes and on the assumption made about the variances. With more than a hundred or so observations per group the difference from the normal is negligible, and for binary outcomes the normal approximation is the more natural reference anyway.
+:::
+
+## The p-value
+
+The **p-value** is the probability, computed assuming the null hypothesis is true, of obtaining a test statistic at least as extreme as the one observed. For a two-sided test with a normal reference distribution:
+
+```{r}
+#| label: p-value
+p_two_sided <- 2 * (1 - pnorm(abs(t_stat)))
+p_two_sided
+```
+
+A p-value of `r signif(p_two_sided, 2)` says that, if the phone call truly had no effect, a difference this large or larger would arise in about `r round(100 * p_two_sided, 1)`% of trials of this size. It is **not** the probability that the null is true. The p-value is $P(\text{data this extreme} \mid H_0)$, not $P(H_0 \mid \text{data})$, and confusing the two is perhaps the most common error in the interpretation of biomedical statistics. The American Statistical Association's statement on p-values (Wasserstein & Lazar, 2016) sets out this and related principles, among them that scientific and policy conclusions should not rest only on whether a p-value crosses a threshold.
+
+One convenience of the p-value is that it reports the result at every significance level simultaneously. Our p-value lies between 0.01 and 0.05, so the 95% interval excludes zero but the 99% interval does not.
+
+Our hand calculation also agrees closely with R's standard tools. Small differences arise from the continuity correction in `prop.test()` and the t reference distribution in `t.test()`:
+
+```{r}
+#| label: r-tests
+c(by_hand = p_two_sided,
+  prop_test = prop.test(c(sum(y_call), sum(y_letter)), c(length(y_call), length(y_letter)))$p.value,
+  welch_t = t.test(y_call, y_letter)$p.value)
+```
+
+::: {.callout-important appearance="simple"}
+## Aside: internal and external validity
+
+A randomised trial earns **internal validity**: its arms are comparable, so the estimated effect is causal *for the people in the trial*. Whether the effect applies to anyone else is a separate question, **external validity**, and randomisation says nothing about it.
+
+The gap can be large. Travers and colleagues (2007) took a random community sample and checked participants with current asthma against the eligibility criteria of the 17 major randomised trials cited in the Global Initiative for Asthma guidelines. A median of 4% (range 0–36%) would have been eligible. The trials may be internally impeccable, yet most patients treated on the strength of them resemble no one who was studied. Pragmatic trials, broad eligibility criteria and the transportability methods discussed later in this book are all responses to that gap.
+:::
+
+# Power
+
+So far we have analysed a trial that already exists. The harder and more consequential job is designing one. How many patients should each arm enrol? The answer depends on **power**: the probability that the trial correctly rejects the null hypothesis when a specified effect is truly present.
+
+Two error rates govern the design. The significance level $\alpha$ is the probability of rejecting a true null (a false positive). The Type II error rate $\beta$ is the probability of failing to reject a false null (a false negative), and power is $1 - \beta$. Convention in clinical research sets $\alpha = 0.05$ (two-sided) and power at 80% or 90%.
+
+The arithmetic of power is easiest to see through the confidence interval. With $\alpha = 0.05$, we declare an effect significant when the lower end of the 95% interval clears zero, that is, when $\hat\delta - 1.96\,SE > 0$. Over repeated trials, $\hat\delta$ is approximately normal around the true effect $\delta$ with standard deviation $SE$, so the lower bound $\hat\delta - 1.96\,SE$ is normal around $\delta - 1.96\,SE$ with the same spread. For that lower bound to clear zero 80% of the time, its centre must sit 0.84 standard errors above zero, because 80% of a normal distribution lies above its 20th percentile, which is 0.84 standard deviations below the mean:
+
+```{r}
+#| label: z-power
+c(q80 = qnorm(0.80), check = pnorm(0.84))
+```
+
+So 80% power at a two-sided 5% level requires
+
+$$
+\delta \ge (1.96 + 0.84)\,SE = 2.8\,SE .
+$$
+
+How much power did our trial have to detect a true 15-point improvement from a 30% baseline, with roughly 105 patients per arm?
+
+```{r}
+#| label: power-trial
+n_arm <- round(mean(c(length(y_call), length(y_letter))))
+power.prop.test(n = n_arm, p1 = 0.30, p2 = 0.45, sig.level = 0.05)$power
+```
+
+Little more than a coin toss. The trial found a significant result, but it was not designed to find one reliably. That has an uncomfortable consequence. When an underpowered study does reach significance, the estimate that got it there is, on average, an overestimate, because only the trials that happened to draw large effects cleared the bar. Button and colleagues (2013) documented the problem across neuroscience; it applies just as forcefully to early-phase trials and biomarker studies. Simulation makes the size of the exaggeration plain:
+
+```{r}
+#| label: exaggeration
+set.seed(2013)
+sims <- replicate(5000, {
+  y1 <- rbinom(n_arm, 1, 0.45); y0 <- rbinom(n_arm, 1, 0.30)
+  d <- mean(y1) - mean(y0); s <- sqrt(var(y1) / n_arm + var(y0) / n_arm)
+  c(d = d, sig = abs(d / s) > 1.96)
+})
+c(true_effect = 0.15,
+  power = mean(sims["sig", ]),
+  mean_estimate_all = mean(sims["d", ]),
+  mean_estimate_if_significant = mean(sims["d", sims["sig", ] == 1]))
+```
+
+Across all simulated trials the estimate is unbiased. Among the trials that reached significance, the average estimate is inflated. Our trial's `r round(100 * diff_call, 1)`-point estimate should be read with that in mind.
+
+# How many patients?
+
+## Lehr's rule
+
+Rearranging the power condition gives the sample size. For two arms of equal size $n$ and a common outcome variance $\sigma^2$, the standard error of the difference is
+
+$$
+SE_\Delta = \sqrt{\frac{\sigma^2}{n} + \frac{\sigma^2}{n}} = \sqrt{\frac{2\sigma^2}{n}} .
+$$
+
+Setting $\delta = 2.8\,SE_\Delta$ and solving for $n$:
+
+$$
+n = \frac{2 \times 2.8^2 \, \sigma^2}{\delta^2} = \frac{15.7\,\sigma^2}{\delta^2} \;\approx\; \frac{16\,\sigma^2}{\delta^2}
+$$
+
+patients **per arm**. This is Lehr's rule (Lehr, 1992), and it is worth committing to memory: sixteen times the variance, divided by the square of the difference to be detected, gives the per-arm sample size for 80% power at a two-sided 5% level. For a binary outcome, $\sigma^2 = \bar p(1 - \bar p)$, with $\bar p$ the average of the two anticipated proportions.
+
+The square on $\delta$ is where the cost of ambition lies. Halving the effect you want to detect quadruples the trial. It is also where a common slip occurs: dividing by $\delta$ instead of $\delta^2$ produces a sample size that looks plausible and is wildly too small. With proportions, where $\delta$ is less than one, the error is large.
+
+```{r}
+#| label: sample-size
+lehr_n <- function(p1, p2) {
+  pbar <- (p1 + p2) / 2
+  16 * pbar * (1 - pbar) / (p2 - p1)^2
+}
+
+design <- tibble(
+  target_uplift = c(0.15, 0.10, 0.05),
+  p_control = 0.30
+) |>
+  mutate(
+    p_active     = p_control + target_uplift,
+    lehr_per_arm = ceiling(lehr_n(p_control, p_active)),
+    exact_per_arm = ceiling(mapply(function(a, b) power.prop.test(p1 = a, p2 = b, power = 0.80)$n,
+                                   p_control, p_active)),
+    slip_per_arm = ceiling(16 * ((p_control + p_active) / 2) * (1 - (p_control + p_active) / 2) / target_uplift)
+  )
+design
+```
+
+Lehr's approximation tracks R's `power.prop.test()` closely. The final column shows what dividing by $\delta$ instead of $\delta^2$ would have given. It is out by a factor of between 7 and 20, and in every case it would declare a hopelessly underpowered trial adequate.
+
+## What this means for our trial
+
+To detect the 15-point effect we simulated with 80% power, each arm needed about `r design$exact_per_arm[1]` patients, against the 100 or so we had. To detect a 10-point effect, the kind of uplift commissioners might still find worthwhile, each arm would need roughly `r design$exact_per_arm[2]`. And to settle whether the call clears the 5-point funding threshold, the question that actually matters, the trial would need to be larger still. The trial we analysed was large enough to suggest that the call helps and far too small to support the decision it was meant to inform. That is the most common outcome of trials designed without a power calculation, and the reason a sample-size justification is required in every protocol.
+
+```{r}
+#| label: fig-power-curve
+#| fig-cap: "Power to detect uplifts of 10 and 15 percentage points over a 30% baseline, by patients per arm (two-sided α = 0.05). Dashed line: 80% power; dotted line: the trial analysed in this chapter."
+#| fig-width: 7
+#| fig-height: 4
+curve_df <- expand_grid(n = seq(20, 600, by = 5), uplift = c(0.10, 0.15)) |>
+  mutate(power = mapply(function(nn, u) power.prop.test(n = nn, p1 = 0.30, p2 = 0.30 + u)$power, n, uplift),
+         uplift = factor(paste0("+", 100 * uplift, " points"), levels = c("+15 points", "+10 points")))
+
+ggplot(curve_df, aes(n, power, colour = uplift)) +
+  geom_hline(yintercept = 0.80, linetype = "dashed", colour = "#666666") +
+  geom_vline(xintercept = n_arm, linetype = "dotted", colour = "#666666") +
+  geom_line(linewidth = 1) +
+  scale_colour_manual(values = c("+15 points" = "#f47230", "+10 points" = "#f2a600"), name = "True uplift") +
+  scale_y_continuous(labels = scales::percent, limits = c(0, 1)) +
+  labs(x = "Patients per arm", y = "Power")
+```
+
+# What to carry forward
+
+Identification and estimation are separate steps, and both must succeed. Identification links a causal estimand to something observable. For the ATE, the independence assumption $(Y_0, Y_1) \perp\!\!\!\perp T$ gives $E[Y_1 - Y_0] = E[Y \mid T=1] - E[Y \mid T=0]$, and randomisation makes the assumption true by design. Estimation then asks how precisely finite data pin that quantity down.
+
+Randomisation guarantees comparability in expectation, not in every allocation. Inspect baseline balance with standardised differences rather than significance tests, and deal with chance imbalance through pre-specified adjustment or stratified design.
+
+De Moivre's equation, $SE = \sigma / \sqrt{n}$, governs every estimate. Small samples produce extreme results in both directions, and any ranking or selection on noisy estimates will be dominated by the smallest units. Random error shrinks with sample size; bias does not.
+
+A confidence interval, $\hat\mu \pm z \cdot \widehat{SE}$, describes a procedure that captures the truth at the stated rate. For a difference between independent groups, the variances add: $\widehat{SE}_\Delta = \sqrt{\widehat{SE}_1^2 + \widehat{SE}_2^2}$.
+
+A p-value is the probability of data at least this extreme if the null hypothesis were true. It is not the probability that the null is true, and the null worth testing is often not "no effect" but a threshold that matters to the decision.
+
+Power must be designed in, not hoped for. For 80% power at a two-sided 5% level, Lehr's rule gives $n \approx 16\sigma^2 / \delta^2$ per arm. Note the square. Underpowered studies that reach significance systematically overstate the effects they find.
+
+# References
+
+-   Austin PC. Balance diagnostics for comparing the distribution of baseline covariates between treatment groups in propensity-score matched samples. *Stat Med* 2009;28(25):3083–3107. doi:10.1002/sim.3697
+-   Baden LR, El Sahly HM, Essink B, et al. Efficacy and safety of the mRNA-1273 SARS-CoV-2 vaccine. *N Engl J Med* 2021;384:403–416. doi:10.1056/NEJMoa2035389
+-   Button KS, Ioannidis JPA, Mokrysz C, et al. Power failure: why small sample size undermines the reliability of neuroscience. *Nat Rev Neurosci* 2013;14:365–376. doi:10.1038/nrn3475
+-   Facure M. *Causal Inference in Python: Applying Causal Inference in the Tech Industry*. Sebastopol, CA: O'Reilly Media; 2023.
+-   Hernán MA, Robins JM. Using big data to emulate a target trial when a randomized trial is not available. *Am J Epidemiol* 2016;183(8):758–764. doi:10.1093/aje/kwv254
+-   Imbens GW, Rubin DB. *Causal Inference for Statistics, Social, and Biomedical Sciences: An Introduction*. Cambridge: Cambridge University Press; 2015.
+-   Lehr R. Sixteen S-squared over D-squared: a relation for crude sample size estimates. *Stat Med* 1992;11(8):1099–1102. doi:10.1002/sim.4780110811
+-   Moher D, Hopewell S, Schulz KF, et al. CONSORT 2010 explanation and elaboration: updated guidelines for reporting parallel group randomised trials. *BMJ* 2010;340:c869. doi:10.1136/bmj.c869
+-   Spiegelhalter DJ. Funnel plots for comparing institutional performance. *Stat Med* 2005;24(8):1185–1202. doi:10.1002/sim.1970
+-   Travers J, Marsh S, Williams M, et al. External validity of randomised controlled trials in asthma: to whom do the results of the trials apply? *Thorax* 2007;62(3):219–223. doi:10.1136/thx.2006.066837
+-   US Food and Drug Administration. *Non-Inferiority Clinical Trials to Establish Effectiveness: Guidance for Industry*. Silver Spring, MD: FDA; November 2016.
+-   Wainer H. The most dangerous equation. *American Scientist* 2007;95(3):249.
+-   Wasserstein RL, Lazar NA. The ASA's statement on p-values: context, process, and purpose. *Am Stat* 2016;70(2):129–133. doi:10.1080/00031305.2016.1154108
+
+```{r}
+#| label: session
+sessionInfo()
+```
