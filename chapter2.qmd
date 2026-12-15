@@ -13,7 +13,7 @@ execute:
 ---
 
 ::: {.callout-note appearance="minimal"}
-**A note on sources.** The statistical machinery in this chapter belongs to the common core of the discipline: de Moivre's result on the precision of a mean, Neyman's confidence intervals, the significance test, and the power calculation as it is practised in clinical trials. The order of topics follows the second chapter of Facure's *Causal Inference in Python* (2023). The text, examples, simulations and code are new. All data generated in the code are simulated and labelled as such; figures quoted from real studies come from the publications listed at the end.
+**A note on sources.** The statistical machinery in this chapter belongs to the common core of the discipline: de Moivre's result on the precision of a mean, Neyman's confidence intervals, the significance test, and the power calculation as it is practised in clinical trials. The text, examples, simulations and code are new. All data generated in the code are simulated and labelled as such; figures quoted from real studies come from the publications listed at the end.
 :::
 
 ```{r}

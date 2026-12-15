@@ -13,7 +13,7 @@ execute:
 ---
 
 ::: {.callout-note appearance="minimal"}
-**A note on sources.** Graphical causal models are the work of many hands: Pearl's structural causal models and back-door criterion (Pearl, 2009), the epidemiological development by Greenland, Pearl and Robins, and the structural classification of bias by Hernán, Hernández-Díaz and Robins (2004). The order of topics follows the third chapter of Facure's *Causal Inference in Python* (2023). The text, examples, simulations and code are new. All data generated in the code are simulated and labelled as such; figures quoted from real studies come from the publications listed at the end.
+**A note on sources.** Graphical causal models are the work of many hands: Pearl's structural causal models and back-door criterion (Pearl, 2009), the epidemiological development by Greenland, Pearl and Robins, and the structural classification of bias by Hernán, Hernández-Díaz and Robins (2004). The text, examples, simulations and code are new. All data generated in the code are simulated and labelled as such; figures quoted from real studies come from the publications listed at the end.
 :::
 
 ```{r}

@@ -13,7 +13,7 @@ execute:
 ---
 
 ::: {.callout-note appearance="minimal"}
-**A note on sources.** The ideas here are the common inheritance of the field: potential outcomes from Neyman (1923; translated 1990) and Rubin (1974), the interventional calculus from Pearl (2009), and the language of exchangeability and well-defined interventions from Hernán and Robins (2020). The order in which they are introduced follows the opening chapter of Facure's *Causal Inference in Python* (2023), which I recommend to readers who work outside the life sciences. The text, examples, simulations and code in this chapter are new. Every dataset generated in the code is simulated and labelled as such. Figures quoted from real studies come from the published papers listed at the end.
+**A note on sources.** The ideas here are the common inheritance of the field: potential outcomes from Neyman (1923; translated 1990) and Rubin (1974), the interventional calculus from Pearl (2009), and the language of exchangeability and well-defined interventions from Hernán and Robins (2020). The text, examples, simulations and code in this chapter are new. Every dataset generated in the code is simulated and labelled as such. Figures quoted from real studies come from the published papers listed at the end.
 :::
 
 ```{r}
