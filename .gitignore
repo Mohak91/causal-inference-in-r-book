@@ -1,0 +1,14 @@
+# Quarto local project cache
+/.quarto/
+
+# Jupyter intermediate files
+**/*.quarto_ipynb
+
+# Generated website
+_book/
+
+# Generated execution libraries
+_freeze/site_libs/
+
+# macOS
+.DS_Store
