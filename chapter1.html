@@ -273,7 +273,7 @@ window.Quarto = {
 <i class="callout-icon no-icon"></i>
 </div>
 <div class="callout-body-container">
-<p><strong>A note on sources.</strong> The ideas here are the common inheritance of the field: potential outcomes from Neyman (1923; translated 1990) and Rubin (1974), the interventional calculus from Pearl (2009), and the language of exchangeability and well-defined interventions from Hernán and Robins (2020). The order in which they are introduced follows the opening chapter of Facure’s <em>Causal Inference in Python</em> (2023), which I recommend to readers who work outside the life sciences. The text, examples, simulations and code in this chapter are new. Every dataset generated in the code is simulated and labelled as such. Figures quoted from real studies come from the published papers listed at the end.</p>
+<p><strong>A note on sources.</strong> The ideas here are the common inheritance of the field: potential outcomes from Neyman (1923; translated 1990) and Rubin (1974), the interventional calculus from Pearl (2009), and the language of exchangeability and well-defined interventions from Hernán and Robins (2020). The text, examples, simulations and code in this chapter are new. Every dataset generated in the code is simulated and labelled as such. Figures quoted from real studies come from the published papers listed at the end.</p>
 </div>
 </div>
 </div>
@@ -1415,37 +1415,40 @@ Balanced design         60          0</code></pre>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb24"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb24-1"><a href="#cb24-1" aria-hidden="true" tabindex="-1"></a><span class="fu">sessionInfo</span>()</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-stdout">
-<pre><code>R version 4.4.1 (2024-06-14)
-Platform: aarch64-apple-darwin20
-Running under: macOS 15.5
+<pre><code>R version 4.6.2 (2026-10-29)
+Platform: x86_64-pc-linux-gnu
+Running under: Ubuntu 26.04.1 LTS
 
 Matrix products: default
-BLAS:   /Library/Frameworks/R.framework/Versions/4.4-arm64/Resources/lib/libRblas.0.dylib 
-LAPACK: /Library/Frameworks/R.framework/Versions/4.4-arm64/Resources/lib/libRlapack.dylib;  LAPACK version 3.12.0
+BLAS:   /usr/lib/x86_64-linux-gnu/openblas-pthread/libblas.so.3 
+LAPACK: /usr/lib/x86_64-linux-gnu/openblas-pthread/libopenblasp-r0.3.32.so;  LAPACK version 3.12.0
 
 locale:
-[1] en_IN.UTF-8/en_IN.UTF-8/en_IN.UTF-8/C/en_IN.UTF-8/en_IN.UTF-8
+ [1] LC_CTYPE=C.UTF-8       LC_NUMERIC=C           LC_TIME=C.UTF-8       
+ [4] LC_COLLATE=C.UTF-8     LC_MONETARY=C.UTF-8    LC_MESSAGES=C.UTF-8   
+ [7] LC_PAPER=C.UTF-8       LC_NAME=C              LC_ADDRESS=C          
+[10] LC_TELEPHONE=C         LC_MEASUREMENT=C.UTF-8 LC_IDENTIFICATION=C   
 
-time zone: Asia/Kolkata
-tzcode source: internal
+time zone: UTC
+tzcode source: system (glibc)
 
 attached base packages:
 [1] stats     graphics  grDevices utils     datasets  methods   base     
 
 other attached packages:
-[1] patchwork_1.3.2 tidyr_1.3.2     ggplot2_4.0.2   dplyr_1.2.0    
+[1] patchwork_1.3.2 tidyr_1.3.2     ggplot2_4.0.5   dplyr_1.2.1    
 
 loaded via a namespace (and not attached):
- [1] Matrix_1.7-0       gtable_0.3.6       jsonlite_1.8.9     compiler_4.4.1    
- [5] tidyselect_1.2.1   splines_4.4.1      scales_1.4.0       yaml_2.3.10       
- [9] fastmap_1.2.0      lattice_0.22-6     R6_2.5.1           labeling_0.4.3    
-[13] generics_0.1.3     knitr_1.51         htmlwidgets_1.6.4  tibble_3.2.1      
-[17] pillar_1.11.1      RColorBrewer_1.1-3 rlang_1.1.7        xfun_0.63         
-[21] S7_0.2.1           cli_3.6.3          withr_3.0.2        magrittr_2.0.3    
-[25] mgcv_1.9-1         digest_0.6.37      grid_4.4.1         lifecycle_1.0.5   
-[29] nlme_3.1-164       vctrs_0.7.2        evaluate_1.0.1     glue_1.8.0        
-[33] farver_2.1.2       rmarkdown_2.28     purrr_1.0.2        tools_4.4.1       
-[37] pkgconfig_2.0.3    htmltools_0.5.8.1 </code></pre>
+ [1] Matrix_1.7-6       gtable_0.3.6       jsonlite_2.0.0     compiler_4.6.2    
+ [5] tidyselect_1.2.1   splines_4.6.2      scales_1.4.0       yaml_2.3.12       
+ [9] fastmap_1.2.0      lattice_0.23-1     R6_2.6.1           labeling_0.4.3    
+[13] generics_0.1.4     knitr_1.52         tibble_3.3.1       pillar_1.11.1     
+[17] RColorBrewer_1.1-3 rlang_1.3.0        xfun_0.63          S7_1.0.1          
+[21] cli_3.6.6          withr_3.0.3        magrittr_2.0.5     mgcv_1.9-4        
+[25] digest_0.6.39      grid_4.6.2         lifecycle_1.0.5    nlme_3.1-171      
+[29] vctrs_0.7.4        evaluate_1.0.5     glue_1.8.1         farver_2.1.2      
+[33] rmarkdown_2.32     purrr_1.2.2        tools_4.6.2        pkgconfig_2.0.3   
+[37] htmltools_0.5.9   </code></pre>
 </div>
 </div>
 
@@ -2033,7 +2036,7 @@ loaded via a namespace (and not attached):
 <span id="cb26-13"><a href="#cb26-13" aria-hidden="true" tabindex="-1"></a><span class="co">---</span></span>
 <span id="cb26-14"><a href="#cb26-14" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb26-15"><a href="#cb26-15" aria-hidden="true" tabindex="-1"></a>::: {.callout-note appearance="minimal"}</span>
-<span id="cb26-16"><a href="#cb26-16" aria-hidden="true" tabindex="-1"></a>**A note on sources.** The ideas here are the common inheritance of the field: potential outcomes from Neyman (1923; translated 1990) and Rubin (1974), the interventional calculus from Pearl (2009), and the language of exchangeability and well-defined interventions from Hernán and Robins (2020). The order in which they are introduced follows the opening chapter of Facure's *Causal Inference in Python* (2023), which I recommend to readers who work outside the life sciences. The text, examples, simulations and code in this chapter are new. Every dataset generated in the code is simulated and labelled as such. Figures quoted from real studies come from the published papers listed at the end.</span>
+<span id="cb26-16"><a href="#cb26-16" aria-hidden="true" tabindex="-1"></a>**A note on sources.** The ideas here are the common inheritance of the field: potential outcomes from Neyman (1923; translated 1990) and Rubin (1974), the interventional calculus from Pearl (2009), and the language of exchangeability and well-defined interventions from Hernán and Robins (2020). The text, examples, simulations and code in this chapter are new. Every dataset generated in the code is simulated and labelled as such. Figures quoted from real studies come from the published papers listed at the end.</span>
 <span id="cb26-17"><a href="#cb26-17" aria-hidden="true" tabindex="-1"></a>:::</span>
 <span id="cb26-18"><a href="#cb26-18" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb26-21"><a href="#cb26-21" aria-hidden="true" tabindex="-1"></a><span class="in">```{r}</span></span>
